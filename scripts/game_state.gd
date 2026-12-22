@@ -24,6 +24,7 @@ const UPGRADES := {
 	"monks": {"name": "Монашеский хор", "base_cost": 1200.0, "growth": 1.17, "tap": 0, "auto": 8.0},
 	"relic": {"name": "Реликвия храма", "base_cost": 9000.0, "growth": 1.2, "tap": 0, "auto": 40.0},
 	"knife": {"name": "Нож из Лавки", "base_cost": 60000.0, "growth": 1.24, "tap": 250, "auto": 0.0},
+	"candles": {"name": "Долгие свечи", "base_cost": 2500.0, "growth": 1.45, "tap": 0, "auto": 0.0, "offline_hours": 1.0},
 }
 
 ## Сюжет: показывается по очереди, когда благосклонность доходит до порога "at".
@@ -89,6 +90,12 @@ func auto_rate() -> float:
 	for id in UPGRADES:
 		rate += float(UPGRADES[id]["auto"]) * float(levels.get(id, 0))
 	return rate
+
+
+## Кап оффлайн-дохода: базовые 8 часов + бонус апгрейда «Долгие свечи».
+func offline_cap_hours() -> float:
+	var bonus := float(UPGRADES["candles"].get("offline_hours", 0.0))
+	return OFFLINE_CAP_HOURS + bonus * float(levels.get("candles", 0))
 
 
 func cost_of(id: String) -> int:
@@ -171,7 +178,7 @@ func load_data() -> void:
 		levels = saved_levels
 	# Оффлайн-доход: пока игры не было, толпа кланялась сама.
 	var elapsed: float = Time.get_unix_time_from_system() - float(data.get("time", 0.0))
-	elapsed = minf(elapsed, OFFLINE_CAP_HOURS * 3600.0)
+	elapsed = minf(elapsed, offline_cap_hours() * 3600.0)
 	var earned := auto_rate() * prestige_multiplier() * elapsed
 	if earned > 0.0:
 		favor += earned

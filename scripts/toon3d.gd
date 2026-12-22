@@ -83,6 +83,14 @@ var _rate_label: Label
 var _story_label: Label
 var _buttons := {}
 var _prestige_button: Button
+## Ссылки на подписи для переключения языка ru/en (этап 1).
+var _hint_label: Label
+var _shop_title_label: Label
+var _shop_sub_label: Label
+var _gear_button: Button
+var _settings_title: Label
+var _volume_labels: Array[Label] = []
+var _lang_button: Button
 ## Лавка (магазин): выдвижная панель под свайп влево.
 var _shop_backdrop: ColorRect
 ## Свайп: драг запущен, старт, «один свайп = одно действие».
@@ -99,11 +107,13 @@ func _ready() -> void:
 	_setup_throne_area()
 	_setup_welwitschia()
 	_setup_wizard()
+	_setup_wizard_attire()
 	_chelik = _make_character(Color(0.72, 0.64, 0.49))
 	# Композиция вдоль оси Z (портретный экран узкий по X!): челик на переднем плане,
 	# волшебник и трон — в глубине по центральной оси, всё влезает в кадр.
 	_chelik.position.x = 0.0
 	_chelik.position.z = 1.2
+	_setup_character_lights()
 	_setup_mirror()
 	_setup_camera()
 	_setup_tap_burst()
@@ -116,6 +126,8 @@ func _ready() -> void:
 	GameState.changed.connect(_update_ui)
 	GameState.story_line.connect(_show_story)
 	GameState.story_line.connect(func(_t: String) -> void: _play_sfx("creak"))
+	Loc.language_changed.connect(_refresh_texts)
+	_refresh_texts()
 	_update_ui()
 	if DisplayServer.get_name() == "headless":
 		_diag()
@@ -288,7 +300,7 @@ func _setup_wizard() -> void:
 	if scene:
 		var wizard: Node3D = scene.instantiate()
 		add_child(wizard)
-		wizard.position = Vector3(0.0, 0.0, -1.4) # перед троном, СПИНОЙ к камере (смотрит на трон)
+		wizard.position = Vector3(0.36, 0.0, -1.4) # перед троном, по центру кадра
 		wizard.rotation.y = 0.0
 		_fit_model(wizard, 2.3)
 		_calm_materials(wizard) # гасим блики/прозрачность — «застрявшие текстуры»
@@ -322,47 +334,91 @@ func _setup_wizard() -> void:
 	_mesh(fallback, hat, mat, Vector3(0, 2.35, 0))
 
 
+## Мантия, плащ и седая борода Волшебника: превращают базовую модель в мага.
+func _setup_wizard_attire() -> void:
+	var robe := _toon_material(Color(0.16, 0.07, 0.29))
+	var robe_dark := _toon_material(Color(0.095, 0.042, 0.18))
+	var trim := _toon_material(Color(0.62, 0.46, 0.2))
+	var hair := _toon_material(Color(0.5, 0.5, 0.57))
+	# Длинная мантия-колокол до пола (модель стоит на верхней ступени ~y 0.5).
+	var skirt := CylinderMesh.new()
+	skirt.top_radius = 0.3
+	skirt.bottom_radius = 0.54
+	skirt.height = 1.3
+	_mesh(self, skirt, robe, Vector3(0.0, 1.1, -1.4))
+	var hem := CylinderMesh.new()
+	hem.top_radius = 0.53
+	hem.bottom_radius = 0.535
+	hem.height = 0.07
+	_mesh(self, hem, trim, Vector3(0.0, 0.545, -1.4))
+	# Накидка от плеч до пояса + золотой пояс.
+	var mantle := CylinderMesh.new()
+	mantle.top_radius = 0.45
+	mantle.bottom_radius = 0.54
+	mantle.height = 0.66
+	_mesh(self, mantle, robe, Vector3(0.0, 1.5, -1.4))
+	var belt := CylinderMesh.new()
+	belt.top_radius = 0.445
+	belt.bottom_radius = 0.445
+	belt.height = 0.09
+	_mesh(self, belt, trim, Vector3(0.0, 1.3, -1.4))
+	# Плащ за спиной.
+	_box(self, Vector3(0.72, 1.45, 0.04), Vector3(0.0, 1.32, -1.64), robe_dark)
+	# Седая борода клином вниз, усы и брови.
+	var beard := CylinderMesh.new()
+	beard.top_radius = 0.14
+	beard.bottom_radius = 0.02
+	beard.height = 0.34
+	_mesh(self, beard, hair, Vector3(0.0, 1.74, -0.93))
+	_box(self, Vector3(0.17, 0.035, 0.04), Vector3(0.0, 1.935, -0.94), hair)
+	for side in [-1.0, 1.0]:
+		var brow := _box(self, Vector3(0.085, 0.028, 0.04), Vector3(side * 0.07, 2.08, -1.23), hair)
+		brow.rotation.z = -side * deg_to_rad(12.0)
+
+
 func _make_character(_color: Color) -> Node3D:
-	# Челик — Meshy-модель с ригом: анимации поклона/idle из самого файла.
-	var root: Node3D
-	var scene: PackedScene = load(CHELIK_GLB)
+	# Челик — персонаж Kenney (Casual_Male) с idle-анимацией; поклон — процедурный
+	# (надёжнее, чем сломанная поза Meshy-модели).
+	var scene: PackedScene = load(MODELS_DIR + "Textures/Casual_Male.gltf")
 	if scene:
-		root = scene.instantiate()
+		var root: Node3D = scene.instantiate()
 		root.position = Vector3.ZERO
-		root.rotation.y = PI # лицом к трону (-Z); спиной — поменять знак
+		root.rotation.y = PI
 		add_child(root)
-		_fit_model(root, 1.7)
+		_fit_model(root, 1.62)
 		_chelik_base_scale = root.scale
 		_chelik_anim = _find_animation_player(root)
 		if _chelik_anim and _chelik_anim.get_animation_list().size() > 0:
 			var anims := _chelik_anim.get_animation_list()
-			_idle_anim = anims[0]
-			_bow_anim = anims[1] if anims.size() > 1 else anims[0]
+			_idle_anim = "Idle" if "Idle" in anims else anims[0]
+			_bow_anim = _idle_anim
 			_chelik_anim.get_animation(_idle_anim).loop_mode = Animation.LOOP_LINEAR
-			_chelik_anim.animation_finished.connect(_on_bow_finished)
 			_chelik_anim.play(_idle_anim)
 		return root
-	# Запасной: Kenney Character Assets (общий скелет, Mixamo-совместимый).
-	scene = load(MODELS_DIR + "Textures/Casual_Male.gltf")
-	if scene:
-		root = scene.instantiate()
+	var meshy_scene: PackedScene = load(CHELIK_GLB)
+	if meshy_scene:
+		var root: Node3D = meshy_scene.instantiate()
 		root.position = Vector3.ZERO
 		root.rotation.y = PI
 		add_child(root)
+		_fit_model(root, 1.7)
+		_chelik_base_scale = root.scale
+		_chelik_anim = _find_animation_player(root)
 		return root
 	# Последний запасной: капсула.
-	root = Node3D.new()
-	add_child(root)
+	var fallback := Node3D.new()
+	add_child(fallback)
 	var mat := _toon_material(Color(0.72, 0.64, 0.49))
 	var body := CapsuleMesh.new()
 	body.radius = 0.35
 	body.height = 1.3
-	_mesh(root, body, mat, Vector3(0, 0.65, 0))
+	_mesh(fallback, body, mat, Vector3(0, 0.65, 0))
 	var head := SphereMesh.new()
 	head.radius = 0.28
 	head.height = 0.56
-	_mesh(root, head, mat, Vector3(0, 1.55, 0))
-	return root
+	_mesh(fallback, head, mat, Vector3(0, 1.55, 0))
+	_chelik_base_scale = fallback.scale
+	return fallback
 
 
 ## Ищет AnimationPlayer где-то в детях (Meshy кладёт его внутри иерархии).
@@ -440,35 +496,108 @@ func _apply_toon(node: Node, mat: Material) -> void:
 		_apply_toon(child, mat)
 
 
-func _box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> void:
+func _box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
 	var mesh := BoxMesh.new()
 	mesh.size = size
-	_mesh(parent, mesh, mat, pos)
+	return _mesh(parent, mesh, mat, pos)
 
 
 func _setup_environment() -> void:
 	_env = Environment.new()
 	_env.background_mode = Environment.BG_COLOR
-	_env.background_color = Color(0.05, 0.04, 0.075)
+	_env.background_color = Color(0.075, 0.055, 0.13)
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	_env.ambient_light_color = Color(0.45, 0.4, 0.52)
-	_env.ambient_light_energy = 0.3 # чуть ярче: сцена тонула в черноте
-	# Зловещий фиолетовый туман погуще
+	_env.ambient_light_color = Color(0.55, 0.48, 0.72)
+	_env.ambient_light_energy = 0.5
+	# Густой фиолетовый туман с тёплой дымкой
 	_env.fog_enabled = true
-	_env.fog_light_color = Color(0.09, 0.07, 0.14)
-	_env.fog_density = 0.02
-	# Приглушаем общую яркость — зловещесть
-	_env.tonemap_exposure = 0.9
+	_env.fog_light_color = Color(0.16, 0.11, 0.24)
+	_env.fog_density = 0.006
+	_env.tonemap_exposure = 1.05
 	var world_env := WorldEnvironment.new()
 	world_env.environment = _env
 	add_child(world_env)
 
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-45, -30, 0)
-	sun.light_energy = 0.8
-	sun.light_color = Color(0.75, 0.68, 0.9)
-	sun.shadow_enabled = true
+	sun.rotation_degrees = Vector3(-42, -32, 0)
+	sun.light_energy = 1.25
+	sun.light_color = Color(0.78, 0.72, 1.0)
+	sun.shadow_enabled = false
 	add_child(sun)
+
+
+## Мягкий точечный подсвет лиц: тёплый на челике, холодный на Волшебнике.
+func _setup_character_lights() -> void:
+	var chelik_light := OmniLight3D.new()
+	chelik_light.light_color = Color(1.0, 0.84, 0.66)
+	chelik_light.light_energy = 1.1
+	chelik_light.omni_range = 3.2
+	chelik_light.omni_attenuation = 1.2
+	chelik_light.position = Vector3(0.0, 1.7, 0.8)
+	add_child(chelik_light)
+
+	var wizard_light := OmniLight3D.new()
+	wizard_light.light_color = Color(0.76, 0.64, 1.0)
+	wizard_light.light_energy = 1.25
+	wizard_light.omni_range = 3.6
+	wizard_light.omni_attenuation = 1.2
+	wizard_light.position = Vector3(0.0, 2.1, -0.9)
+	add_child(wizard_light)
+
+	# Контровой свет позади Волшебника: отделяет силуэт от стены.
+	var rim := OmniLight3D.new()
+	rim.light_color = Color(0.66, 0.44, 1.0)
+	rim.light_energy = 2.4
+	rim.omni_range = 3.8
+	rim.position = Vector3(0.0, 2.5, -2.1)
+	add_child(rim)
+
+	# Тёплый свет на трон и золотую отделку.
+	var throne_light := OmniLight3D.new()
+	throne_light.light_color = Color(1.0, 0.72, 0.38)
+	throne_light.light_energy = 1.7
+	throne_light.omni_range = 7.0
+	throne_light.omni_attenuation = 1.3
+	throne_light.position = Vector3(0.0, 2.7, -1.9)
+	add_child(throne_light)
+
+	# Холодное свечение арок позади трона.
+	var back_light := OmniLight3D.new()
+	back_light.light_color = Color(0.55, 0.42, 1.0)
+	back_light.light_energy = 1.9
+	back_light.omni_range = 8.0
+	back_light.omni_attenuation = 1.2
+	back_light.position = Vector3(0.0, 3.0, -4.3)
+	add_child(back_light)
+
+	# Лунный луч сверху-справа на дорожку и персонажей.
+	var moon := SpotLight3D.new()
+	moon.light_color = Color(0.6, 0.72, 1.0)
+	moon.light_energy = 2.6
+	moon.spot_range = 16.0
+	moon.spot_angle = 26.0
+	moon.spot_angle_attenuation = 1.2
+	moon.position = Vector3(3.2, 6.2, 3.6)
+	add_child(moon)
+	moon.look_at(Vector3(0.0, 1.0, 0.2))
+
+	# Мягкая подсветка пола и персонажей спереди (чтобы не тонули в черноте).
+	var fill := OmniLight3D.new()
+	fill.light_color = Color(0.72, 0.58, 0.95)
+	fill.light_energy = 1.1
+	fill.omni_range = 7.5
+	fill.omni_attenuation = 1.4
+	fill.position = Vector3(0.0, 2.6, 2.2)
+	add_child(fill)
+
+	# Мягкий фиолетовый свет в глубине зала — проявляет мраморный пол.
+	var hall_fill := OmniLight3D.new()
+	hall_fill.light_color = Color(0.56, 0.42, 0.85)
+	hall_fill.light_energy = 1.0
+	hall_fill.omni_range = 6.5
+	hall_fill.omni_attenuation = 1.2
+	hall_fill.position = Vector3(0.0, 3.4, -0.4)
+	add_child(hall_fill)
 
 
 ## --- Атмосфера -------------------------------------------------------------------
@@ -477,7 +606,7 @@ func _setup_environment() -> void:
 ## совместимы с GL Compatibility.
 func _setup_dust() -> void:
 	var dust := CPUParticles3D.new()
-	dust.amount = 40
+	dust.amount = 28
 	dust.lifetime = 9.0
 	dust.preprocess = 9.0
 	dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
@@ -490,16 +619,30 @@ func _setup_dust() -> void:
 	dust.scale_amount_min = 0.4
 	dust.scale_amount_max = 1.0
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.025, 0.025)
+	quad.size = Vector2(0.07, 0.07)
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = Color(0.9, 0.85, 0.75, 0.28)
+	material.albedo_color = Color(1.0, 0.86, 0.68, 0.55)
+	material.albedo_texture = _make_dot_texture()
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	material.no_depth_test = true
 	quad.material = material
 	dust.mesh = quad
 	dust.position = Vector3(0.0, 1.8, 0.4)
 	add_child(dust)
+
+
+## Мягкая светящаяся точка для пылинок.
+func _make_dot_texture() -> ImageTexture:
+	var s := 16
+	var img := Image.create(s, s, false, Image.FORMAT_RGBA8)
+	for y in s:
+		for x in s:
+			var d := Vector2(x + 0.5 - s * 0.5, y + 0.5 - s * 0.5).length() / (s * 0.5)
+			var a := clampf(1.0 - d, 0.0, 1.0)
+			img.set_pixel(x, y, Color(1, 1, 1, a * a))
+	return ImageTexture.create_from_image(img)
 
 ## Виньетка поверх 3D и под UI: затемнение краёв кадра через canvas-шейдер.
 func _setup_vignette() -> void:
@@ -529,7 +672,20 @@ void fragment() {
 func _setup_ground() -> void:
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(24, 24)
-	_mesh(self, plane, _toon_material(Color(0.11, 0.1, 0.14)), Vector3.ZERO)
+	_mesh(self, plane, _toon_material(Color(0.06, 0.05, 0.10)), Vector3.ZERO)
+	# Шахматный мраморный пол в духе Зазеркалья.
+	var dark_tile := _toon_material(Color(0.15, 0.13, 0.25))
+	var light_tile := _toon_material(Color(0.29, 0.25, 0.45))
+	var tile := 1.8
+	for ix in 8:
+		for iz in 8:
+			var mat := light_tile if (ix + iz) % 2 == 0 else dark_tile
+			_box(self, Vector3(tile - 0.04, 0.03, tile - 0.04),
+				Vector3((ix - 3.5) * tile, 0.0, (iz - 3.5) * tile), mat)
+	# Тонкая золотая филёнка вдоль дорожки.
+	var gold_trim := _toon_material(Color(0.55, 0.42, 0.18))
+	_box(self, Vector3(0.06, 0.02, 8.1), Vector3(-1.32, 0.06, 2.2), gold_trim)
+	_box(self, Vector3(0.06, 0.02, 8.1), Vector3(1.32, 0.06, 2.2), gold_trim)
 
 
 ## Тронный зал: трон по центральной оси на возвышении, ковровая дорожка,
@@ -554,20 +710,68 @@ func _setup_throne_area() -> void:
 	var carpet := Node3D.new()
 	add_child(carpet)
 	_box(carpet, Vector3(2.6, 0.04, 8.0), Vector3(0.0, 0.02, 2.2),
-		_toon_material(Color(0.28, 0.07, 0.11)))
+		_toon_material(Color(0.34, 0.06, 0.13)))
 
-	# Трон: каменный подиум + красное кресло с золотым навершием (по центру).
+	# Узкие готические знамёна с золотым кантом и светящейся эмблемой.
+	var banner_mat := _toon_material(Color(0.32, 0.055, 0.14))
+	var rod_mat := _toon_material(Color(0.46, 0.35, 0.17))
+	var emblem_mat := StandardMaterial3D.new()
+	emblem_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	emblem_mat.albedo_color = Color(0.76, 0.55, 0.27)
+	for bx in [-2.55, 2.55]:
+		_box(self, Vector3(0.72, 2.5, 0.06), Vector3(bx, 2.85, -4.08), banner_mat)
+		_box(self, Vector3(0.78, 0.07, 0.09), Vector3(bx, 4.14, -4.06), rod_mat)
+		_box(self, Vector3(0.78, 0.06, 0.09), Vector3(bx, 1.6, -4.06), rod_mat)
+		_box(self, Vector3(0.05, 2.55, 0.08), Vector3(bx - 0.38, 2.87, -4.07), rod_mat)
+		_box(self, Vector3(0.05, 2.55, 0.08), Vector3(bx + 0.38, 2.87, -4.07), rod_mat)
+		var emblem := CylinderMesh.new()
+		emblem.top_radius = 0.17
+		emblem.bottom_radius = 0.17
+		emblem.height = 0.04
+		var em := _mesh(self, emblem, emblem_mat, Vector3(bx, 2.95, -4.03))
+		em.rotation.x = PI / 2.0
+
+	# (Сфера над троном убрана: читалась как плоское пятно; фокус держит тёплый свет.)
+
+	# Арочное окно с витражным свечением на торцевой стене — фокус за троном.
+	var frame_mat := _toon_material(Color(0.27, 0.21, 0.12))
+	var glass_mat := StandardMaterial3D.new()
+	glass_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glass_mat.albedo_color = Color(0.27, 0.15, 0.47)
+	_box(self, Vector3(1.34, 1.62, 0.05), Vector3(0.0, 3.32, -4.16), glass_mat)
+	var arch := CylinderMesh.new()
+	arch.top_radius = 0.67
+	arch.bottom_radius = 0.67
+	arch.height = 0.05
+	var glass_arch := _mesh(self, arch, glass_mat, Vector3(0.0, 4.13, -4.16))
+	glass_arch.rotation.x = PI / 2.0
+	_box(self, Vector3(0.06, 1.66, 0.09), Vector3(-0.7, 3.32, -4.13), frame_mat)
+	_box(self, Vector3(0.06, 1.66, 0.09), Vector3(0.7, 3.32, -4.13), frame_mat)
+	_box(self, Vector3(1.46, 0.07, 0.09), Vector3(0.0, 2.48, -4.13), frame_mat)
+	_box(self, Vector3(0.045, 1.66, 0.08), Vector3(0.0, 3.32, -4.12), frame_mat)
+	_box(self, Vector3(1.36, 0.045, 0.08), Vector3(0.0, 3.36, -4.12), frame_mat)
+	var arch_ring := TorusMesh.new()
+	arch_ring.inner_radius = 0.65
+	arch_ring.outer_radius = 0.74
+	var ring := _mesh(self, arch_ring, frame_mat, Vector3(0.0, 4.13, -4.14))
+	ring.rotation.x = PI / 2.0
+
+	# Трон: каменный подиум, высокая спинка, бронзовая отделка и пики.
 	var throne := Node3D.new()
-	throne.position = Vector3(0.0, 0.0, -2.6)
+	throne.position = Vector3(0.0, 0.0, -2.9)
 	add_child(throne)
-	var red := _toon_material(Color(0.3, 0.08, 0.12))
-	var gold := _toon_material(Color(0.52, 0.4, 0.15))
-	_box(throne, Vector3(3.2, 0.4, 2.2), Vector3(0, 0.2, 0), stone)
-	_box(throne, Vector3(1.4, 0.5, 1.2), Vector3(0, 0.65, 0), red)
-	_box(throne, Vector3(1.4, 2.4, 0.35), Vector3(0, 1.85, -0.55), red)
-	_box(throne, Vector3(0.3, 0.9, 1.2), Vector3(-0.75, 1.05, 0), red)
-	_box(throne, Vector3(0.3, 0.9, 1.2), Vector3(0.75, 1.05, 0), red)
-	_box(throne, Vector3(1.55, 0.25, 0.45), Vector3(0, 3.1, -0.55), gold)
+	var red := _toon_material(Color(0.3, 0.055, 0.13))
+	var red_deep := _toon_material(Color(0.16, 0.03, 0.085))
+	var gold := _toon_material(Color(0.34, 0.25, 0.12))
+	_box(throne, Vector3(3.3, 0.32, 2.1), Vector3(0, 0.16, 0), stone)
+	_box(throne, Vector3(1.6, 0.42, 1.2), Vector3(0, 0.5, 0.05), red_deep)
+	_box(throne, Vector3(1.46, 2.0, 0.22), Vector3(0, 1.66, -0.5), red)
+	_box(throne, Vector3(1.62, 0.1, 0.3), Vector3(0, 2.7, -0.48), gold)
+	for side in [-1.0, 1.0]:
+		_box(throne, Vector3(0.18, 0.86, 1.15), Vector3(side * 0.82, 1.0, 0.05), red_deep)
+		_box(throne, Vector3(0.22, 0.09, 1.22), Vector3(side * 0.82, 1.46, 0.05), gold)
+		_box(throne, Vector3(0.07, 2.06, 0.26), Vector3(side * 0.79, 1.66, -0.48), gold)
+		_box(throne, Vector3(0.075, 0.5, 0.14), Vector3(side * 0.66, 2.92, -0.48), gold)
 
 	# Колонны по бокам трона (знамёна убраны — читались как случайные красные пятна)
 	_prop("pillar-stone.glb", Vector3(-2.7, 0.0, -2.6), 0.0, Color(0.52, 0.51, 0.55))
@@ -585,7 +789,7 @@ func _setup_throne_area() -> void:
 
 func _setup_mirror() -> void:
 	var mirror_view := SubViewport.new()
-	mirror_view.size = Vector2i(512, 640)
+	mirror_view.size = Vector2i(320, 400)
 	mirror_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	add_child(mirror_view)
 
@@ -627,10 +831,10 @@ func _setup_mirror() -> void:
 func _setup_camera() -> void:
 	# Портретный кадр: камера по центральной оси, смотрит в глубину зала.
 	var cam := Camera3D.new()
-	cam.fov = 55
-	cam.position = Vector3(0.0, 2.7, 6.6)
+	cam.fov = 58
+	cam.position = Vector3(0.0, 2.55, 5.7)
 	add_child(cam)
-	cam.look_at(Vector3(0.0, 1.2, -0.8))
+	cam.look_at(Vector3(0.0, 1.45, -0.8))
 	cam.current = true
 	_cam = cam
 	_cam_base = cam.position
@@ -844,27 +1048,87 @@ func _make_blood_stain_texture() -> ImageTexture:
 
 ## --- UI кликера --------------------------------------------------------
 
+func _make_box_style(bg: Color, border: Color, radius := 14, border_w := 2) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(border_w)
+	sb.set_corner_radius_all(radius)
+	sb.content_margin_left = 16.0
+	sb.content_margin_right = 16.0
+	sb.content_margin_top = 10.0
+	sb.content_margin_bottom = 10.0
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
+	sb.shadow_size = 6
+	sb.shadow_offset = Vector2(0, 3)
+	return sb
+
+
+func _style_button(btn: Button, primary := false) -> void:
+	var gold := Color(0.78, 0.6, 0.32, 0.9)
+	var bg := Color(0.12, 0.08, 0.19, 0.94)
+	if primary:
+		bg = Color(0.28, 0.12, 0.36, 0.96)
+		gold = Color(0.95, 0.78, 0.42, 1.0)
+	btn.add_theme_stylebox_override("normal", _make_box_style(bg, gold))
+	btn.add_theme_stylebox_override("hover", _make_box_style(bg.lightened(0.16), gold.lightened(0.15)))
+	btn.add_theme_stylebox_override("pressed", _make_box_style(bg.darkened(0.22), gold))
+	btn.add_theme_stylebox_override("focus", _make_box_style(bg.lightened(0.08), gold, 14, 3))
+	btn.add_theme_stylebox_override("disabled", _make_box_style(Color(0.07, 0.055, 0.1, 0.72), Color(0.3, 0.26, 0.36, 0.55)))
+	btn.add_theme_color_override("font_color", Color(0.96, 0.9, 0.78))
+	btn.add_theme_color_override("font_hover_color", Color(1.0, 0.96, 0.85))
+	btn.add_theme_color_override("font_pressed_color", Color(0.9, 0.82, 0.68))
+	btn.add_theme_color_override("font_focus_color", Color(1.0, 0.96, 0.85))
+	btn.add_theme_color_override("font_disabled_color", Color(0.52, 0.48, 0.58))
+
+
+func _style_label(lbl: Label, color: Color, size := 0, outline := 4) -> void:
+	lbl.add_theme_color_override("font_color", color)
+	if size > 0:
+		lbl.add_theme_font_size_override("font_size", size)
+	if outline > 0:
+		lbl.add_theme_color_override("font_outline_color", Color(0.04, 0.02, 0.07, 0.9))
+		lbl.add_theme_constant_override("outline_size", outline)
+		lbl.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.55))
+		lbl.add_theme_constant_override("shadow_offset_x", 0)
+		lbl.add_theme_constant_override("shadow_offset_y", 3)
+		lbl.add_theme_constant_override("shadow_outline_size", 1)
+
+
 func _setup_ui() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	_ui_layer = layer
 
+	# Шапка: тёмная полупрозрачная плашка с золотой линией снизу.
+	var header := Panel.new()
+	header.position = Vector2.ZERO
+	header.size = Vector2(720.0, 126.0)
+	var header_sb := StyleBoxFlat.new()
+	header_sb.bg_color = Color(0.055, 0.035, 0.09, 0.78)
+	header_sb.border_color = Color(0.72, 0.55, 0.3, 0.55)
+	header_sb.border_width_bottom = 2
+	header.add_theme_stylebox_override("panel", header_sb)
+	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(header)
+
 	_counter_label = Label.new()
-	_counter_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	_counter_label.position = Vector2(-300, 24)
-	_counter_label.size = Vector2(600, 56)
-	_counter_label.add_theme_font_size_override("font_size", 36)
-	_counter_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_counter_label.text = "Благосклонность: 0"
+	_counter_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	_counter_label.position = Vector2(22, 14)
+	_counter_label.size = Vector2(510, 52)
+	_counter_label.add_theme_font_size_override("font_size", 34)
+	_counter_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_counter_label.text = Loc.t("Благосклонность: 0")
+	_style_label(_counter_label, Color(1.0, 0.86, 0.55), 34, 6)
 	layer.add_child(_counter_label)
 
 	_rate_label = Label.new()
-	_rate_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	_rate_label.position = Vector2(-300, 84)
-	_rate_label.size = Vector2(600, 40)
-	_rate_label.add_theme_font_size_override("font_size", 22)
-	_rate_label.modulate = Color(0.7, 0.65, 0.75)
-	_rate_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_rate_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	_rate_label.position = Vector2(24, 64)
+	_rate_label.size = Vector2(510, 44)
+	_rate_label.add_theme_font_size_override("font_size", 20)
+	_rate_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_style_label(_rate_label, Color(0.8, 0.73, 0.94), 19, 5)
 	layer.add_child(_rate_label)
 
 	_story_label = Label.new()
@@ -876,22 +1140,27 @@ func _setup_ui() -> void:
 	_story_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_story_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_story_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_style_label(_story_label, Color(0.95, 0.9, 0.82), 24, 5)
+	_story_label.add_theme_stylebox_override("normal",
+		_make_box_style(Color(0.055, 0.03, 0.1, 0.88), Color(0.72, 0.52, 0.28, 0.8), 18, 2))
 	layer.add_child(_story_label)
 
 	# --- Подсказка про лавку ---
-	var hint := Label.new()
-	hint.text = "← свайп: открыть ЛАВКУ"
-	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	hint.position = Vector2(-200.0, -160.0)
-	hint.size = Vector2(400.0, 32.0)
-	hint.add_theme_font_size_override("font_size", 18)
-	hint.modulate = Color(0.55, 0.5, 0.62)
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	layer.add_child(hint)
+	_hint_label = Label.new()
+	_hint_label.text = Loc.t("← свайп: открыть ЛАВКУ")
+	_hint_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	_hint_label.position = Vector2(-200.0, -160.0)
+	_hint_label.size = Vector2(400.0, 32.0)
+	_hint_label.add_theme_font_size_override("font_size", 18)
+	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_label(_hint_label, Color(0.86, 0.76, 0.92), 17, 4)
+	_hint_label.add_theme_stylebox_override("normal",
+		_make_box_style(Color(0.06, 0.035, 0.1, 0.72), Color(0.55, 0.4, 0.62, 0.45), 16, 1))
+	layer.add_child(_hint_label)
 
 	# --- ЛАВКА (магазин): свайп влево открывает, вправо закрывает ---
 	_shop_backdrop = ColorRect.new()
-	_shop_backdrop.color = Color(0.05, 0.03, 0.07, 0.97)
+	_shop_backdrop.color = Color(0.04, 0.025, 0.075, 0.975)
 	_shop_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_shop_backdrop.visible = false
 	layer.add_child(_shop_backdrop)
@@ -903,24 +1172,24 @@ func _setup_ui() -> void:
 	close.size = Vector2(52.0, 52.0)
 	close.add_theme_font_size_override("font_size", 26)
 	close.pressed.connect(_close_shop)
+	_style_button(close)
 	_shop_backdrop.add_child(close)
 
-	var shop_title := Label.new()
-	shop_title.text = "ЛАВКА"
-	shop_title.position = Vector2(0.0, 56.0)
-	shop_title.size = Vector2(720.0, 72.0)
-	shop_title.add_theme_font_size_override("font_size", 52)
-	shop_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_shop_backdrop.add_child(shop_title)
+	_shop_title_label = Label.new()
+	_shop_title_label.text = Loc.t("ЛАВКА")
+	_shop_title_label.position = Vector2(0.0, 56.0)
+	_shop_title_label.size = Vector2(720.0, 72.0)
+	_shop_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_label(_shop_title_label, Color(1.0, 0.84, 0.48), 46, 8)
+	_shop_backdrop.add_child(_shop_title_label)
 
-	var sub := Label.new()
-	sub.text = "товары Волшебника · свайп вправо — уйти"
-	sub.position = Vector2(0.0, 124.0)
-	sub.size = Vector2(720.0, 32.0)
-	sub.add_theme_font_size_override("font_size", 18)
-	sub.modulate = Color(0.6, 0.55, 0.68)
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_shop_backdrop.add_child(sub)
+	_shop_sub_label = Label.new()
+	_shop_sub_label.text = Loc.t("товары Волшебника · свайп вправо — уйти")
+	_shop_sub_label.position = Vector2(0.0, 124.0)
+	_shop_sub_label.size = Vector2(720.0, 32.0)
+	_shop_sub_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_label(_shop_sub_label, Color(0.72, 0.65, 0.85), 18, 4)
+	_shop_backdrop.add_child(_shop_sub_label)
 
 	var scroll := ScrollContainer.new()
 	scroll.position = Vector2(24.0, 170.0)
@@ -936,44 +1205,29 @@ func _setup_ui() -> void:
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.custom_minimum_size = Vector2(670.0, 88.0)
 		button.add_theme_font_size_override("font_size", 22)
+		_style_button(button)
 		button.pressed.connect(func() -> void:
 			if GameState.buy(id):
 				_play_sfx("coins"))
 		shelf.add_child(button)
 		_buttons[id] = button
 
-	var zazerkalie := Button.new()
-	zazerkalie.text = "Зазеркалье: ВЫКЛ"
-	zazerkalie.position = Vector2(24, 24)
-	zazerkalie.pressed.connect(func() -> void:
-		var cur: Variant = _mirror_mat.get_shader_parameter("invert_amount")
-		var on := (0.0 if cur == null else float(cur)) < 0.5
-		_mirror_mat.set_shader_parameter("invert_amount", 1.0 if on else 0.0)
-		_env.background_color = Color(0.45, 0.28, 0.5) if on else Color(0.05, 0.04, 0.075)
-		zazerkalie.text = "Зазеркалье: ВКЛ" if on else "Зазеркалье: ВЫКЛ")
-	layer.add_child(zazerkalie)
-	_tap_blockers.append(zazerkalie)
-
-	var flat := Button.new()
-	flat.text = "2D-режим"
-	flat.position = Vector2(24, 76)
-	flat.pressed.connect(
-		func() -> void: get_tree().change_scene_to_file("res://scenes/main.tscn"))
-	layer.add_child(flat)
-	_tap_blockers.append(flat)
-
 	# --- Настройки звука ---
-	var gear := Button.new()
-	gear.text = "Настройки звука"
-	gear.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 20)
-	gear.grow_horizontal = Control.GROW_DIRECTION_BEGIN # расти влево, не за экран
-	layer.add_child(gear)
-	_tap_blockers.append(gear)
+	_gear_button = Button.new()
+	_gear_button.text = Loc.t("Настройки звука")
+	_gear_button.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 20)
+	_gear_button.grow_horizontal = Control.GROW_DIRECTION_BEGIN # расти влево, не за экран
+	_gear_button.add_theme_font_size_override("font_size", 15)
+	_style_button(_gear_button)
+	layer.add_child(_gear_button)
+	_tap_blockers.append(_gear_button)
 
 	var panel := PanelContainer.new()
 	panel.visible = false
 	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 58)
 	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	panel.add_theme_stylebox_override("panel",
+		_make_box_style(Color(0.075, 0.05, 0.13, 0.98), Color(0.78, 0.6, 0.32, 0.9), 18, 2))
 	layer.add_child(panel)
 	_tap_blockers.append(panel)
 
@@ -985,16 +1239,17 @@ func _setup_ui() -> void:
 	vbox.add_theme_constant_override("separation", 6)
 	margin.add_child(vbox)
 
-	var title := Label.new()
-	title.text = "Настройки"
-	title.add_theme_font_size_override("font_size", 24)
-	vbox.add_child(title)
+	_settings_title = Label.new()
+	_settings_title.text = Loc.t("Настройки")
+	_style_label(_settings_title, Color(1.0, 0.84, 0.5), 24, 5)
+	vbox.add_child(_settings_title)
 
 	for row in [["Общая громкость", "Master"], ["Музыка", "Music"], ["Эффекты", "SFX"]]:
 		var lbl := Label.new()
-		lbl.text = row[0]
-		lbl.add_theme_font_size_override("font_size", 17)
+		lbl.text = Loc.t(row[0])
+		_style_label(lbl, Color(0.86, 0.8, 0.94), 17, 4)
 		vbox.add_child(lbl)
+		_volume_labels.append(lbl)
 		var slider := HSlider.new()
 		slider.min_value = 0.0
 		slider.max_value = 1.0
@@ -1006,43 +1261,69 @@ func _setup_ui() -> void:
 			_save_settings())
 		vbox.add_child(slider)
 
-	gear.pressed.connect(func() -> void: panel.visible = not panel.visible)
+	_lang_button = Button.new()
+	_lang_button.add_theme_font_size_override("font_size", 15)
+	_style_button(_lang_button)
+	_lang_button.pressed.connect(func() -> void:
+		Loc.toggle()
+		_refresh_texts())
+	vbox.add_child(_lang_button)
+
+	_gear_button.pressed.connect(func() -> void: panel.visible = not panel.visible)
 
 	# --- Кнопка престижа (появляется при MIRROR_COST благосклонности) ---
 	_prestige_button = Button.new()
-	_prestige_button.text = "Войти в Зазеркалье"
+	_prestige_button.text = Loc.t("Войти в Зазеркалье")
 	_prestige_button.visible = false
-	_prestige_button.position = Vector2(215, 470)
-	_prestige_button.size = Vector2(290, 60)
+	_prestige_button.position = Vector2(220, 470)
+	_prestige_button.size = Vector2(280, 64)
 	_prestige_button.add_theme_font_size_override("font_size", 20)
+	_style_button(_prestige_button, true)
 	_prestige_button.pressed.connect(_do_prestige)
 	layer.add_child(_prestige_button)
 	_tap_blockers.append(_prestige_button)
 
 
+func _refresh_texts() -> void:
+	_hint_label.text = Loc.t("← свайп: открыть ЛАВКУ")
+	_shop_title_label.text = Loc.t("ЛАВКА")
+	_shop_sub_label.text = Loc.t("товары Волшебника · свайп вправо — уйти")
+	_gear_button.text = Loc.t("Настройки звука")
+	_settings_title.text = Loc.t("Настройки")
+	var rows := ["Общая громкость", "Музыка", "Эффекты"]
+	for i in mini(_volume_labels.size(), rows.size()):
+		_volume_labels[i].text = Loc.t(rows[i])
+	_lang_button.text = "%s: %s" % [Loc.t("Язык"), "RU" if Loc.lang == "ru" else "EN"]
+	_update_ui()
+
+
 func _update_ui() -> void:
-	_counter_label.text = "Благосклонность: %s" % _fmt(GameState.favor)
-	_rate_label.text = "%s/сек · сила поклона +%d" % [_fmt(GameState.auto_rate()), GameState.tap_power()]
+	_counter_label.text = Loc.tf("Благосклонность: %s", [_fmt(GameState.favor)])
+	_rate_label.text = Loc.tf("%s/сек · сила поклона +%d", [_fmt(GameState.auto_rate()), GameState.tap_power()])
 	if GameState.prestige_count > 0:
-		_rate_label.text += " · престиж ×%.1f" % GameState.prestige_multiplier()
+		_rate_label.text += Loc.tf(" · престиж ×%.1f", [GameState.prestige_multiplier()])
 	# Кнопка престижа: видна только когда зеркало «созрело»
 	_prestige_button.visible = GameState.can_prestige()
 	# Нож из Лавки: появляется в руке, когда куплен.
 	if _knife:
 		_knife.visible = GameState.levels.get("knife", 0) > 0
 	if GameState.can_prestige():
-		_prestige_button.text = "Войти в Зазеркалье (×%.1f навсегда)" % pow(1.5, GameState.prestige_count + 1)
+		_prestige_button.text = Loc.tf("Войти в Зазеркалье (×%.1f навсегда)", [pow(1.5, GameState.prestige_count + 1)])
+	else:
+		_prestige_button.text = Loc.t("Войти в Зазеркалье")
 	for id in _buttons:
 		var u: Dictionary = GameState.UPGRADES[id]
 		var lvl := int(GameState.levels.get(id, 0))
 		var bonus := ""
 		if int(u["tap"]) > 0:
-			bonus = "+%d к поклону" % int(u["tap"])
+			bonus = Loc.tf("+%d к поклону", [int(u["tap"])])
 		if float(u["auto"]) > 0.0:
-			bonus = "+%s/сек" % _fmt(float(u["auto"]))
-		var level_part := "" if lvl == 0 else "  ур.%d" % lvl
+			bonus = Loc.tf("+%s/сек", [_fmt(float(u["auto"]))])
+		if float(u.get("offline_hours", 0.0)) > 0.0:
+			bonus = Loc.tf("+%d ч оффлайна", [int(u["offline_hours"])])
+		var level_part := "" if lvl == 0 else Loc.tf("  ур.%d", [lvl])
 		var button: Button = _buttons[id]
-		button.text = "%s%s\n%s  ·  %s" % [u["name"], level_part, bonus, _fmt(GameState.cost_of(id))]
+		button.text = "%s%s\n%s  ·  %s" % [Loc.t(String(u["name"])), level_part, bonus, _fmt(GameState.cost_of(id))]
 		button.disabled = not GameState.can_buy(id)
 
 
@@ -1051,7 +1332,7 @@ func _show_story(text: String) -> void:
 	# (иначе две анимации одновременно дёргают одну надпись).
 	if _story_tween and _story_tween.is_valid():
 		_story_tween.kill()
-	_story_label.text = "«%s»" % text
+	_story_label.text = "«%s»" % Loc.t(text)
 	_story_label.visible = true
 	_story_label.modulate.a = 0.0
 	_story_tween = create_tween()
@@ -1066,8 +1347,8 @@ func _do_prestige() -> void:
 	if not GameState.can_prestige():
 		return
 	GameState.do_prestige()
-	_play_sfx("creak")
-	_show_story("Ты входишь в Зазеркалье. Благосклонность утекла сквозь стекло — но теперь всё ×%.1f." % GameState.prestige_multiplier())
+	_play_sfx("gong")
+	_show_story(Loc.tf("Ты входишь в Зазеркалье. Благосклонность утекла сквозь стекло — но теперь всё ×%.1f.", [GameState.prestige_multiplier()]))
 	_mirror_mat.set_shader_parameter("invert_amount", 1.0)
 	_env.background_color = Color(0.45, 0.28, 0.5)
 	var timer := get_tree().create_timer(4.0)
@@ -1235,11 +1516,11 @@ func _make_candelabra(pos: Vector3, with_light: bool) -> void:
 	if with_light:
 		var l := OmniLight3D.new()
 		l.light_color = Color(1.0, 0.75, 0.45)
-		l.omni_range = 6.0
-		l.light_energy = 1.3
+		l.omni_range = 7.0
+		l.light_energy = 1.8
 		l.position = Vector3(0, 1.9, 0)
 		g.add_child(l)
-		_candle_lights.append({"light": l, "base": 1.3, "phase": randf() * TAU})
+		_candle_lights.append({"light": l, "base": 1.8, "phase": randf() * TAU})
 
 
 func _make_butterfly(pos: Vector3) -> void:
@@ -1375,10 +1656,10 @@ func _setup_petals() -> void:
 	pm.cull_mode = BaseMaterial3D.CULL_DISABLED
 	quad.material = pm
 	mm.mesh = quad
-	mm.instance_count = 90
+	mm.instance_count = 60
 	_petal_mm.multimesh = mm
 	add_child(_petal_mm)
-	for i in 90:
+	for i in 60:
 		var p := {
 			"x": randf_range(-10.0, 10.0), "y": randf_range(0.5, 8.0), "z": randf_range(-9.0, 5.0),
 			"speed": randf_range(0.12, 0.3), "sway": randf_range(0.3, 0.8),
@@ -1404,14 +1685,14 @@ func _setup_fallen_leaves() -> void:
 	lm.cull_mode = BaseMaterial3D.CULL_DISABLED
 	lquad.material = lm
 	lmm.mesh = lquad
-	lmm.instance_count = 70
+	lmm.instance_count = 48
 	leaf_mm.multimesh = lmm
 	add_child(leaf_mm)
 	var leaf_colors := [
 		Color(1.15, 1.0, 0.85), Color(0.8, 1.1, 0.7),
 		Color(1.1, 0.75, 0.6), Color(0.75, 0.7, 0.65),
 	]
-	for i in 70:
+	for i in 48:
 		var a := randf() * TAU
 		var r := randf_range(1.6, 10.5)
 		var basis := Basis(Vector3.UP, randf() * TAU) \
@@ -1431,11 +1712,16 @@ func _update_welwitschia(delta: float) -> void:
 		_wizard.rotation.z = sin(_welw_t * 0.8) * 0.025
 		if _wizard_anim == null:
 			_wizard.position.y = _wizard_base_y + absf(sin(_welw_t * 1.1)) * 0.03
-	# мерцание свечей
+	# мерцание свечей + лёгкое дыхание общего ambient в такт пламени
+	var flicker_sum := 0.0
 	for c in _candle_lights:
-		c["light"].light_energy = c["base"] * (
-			0.85 + 0.1 * sin(_welw_t * 10.0 + c["phase"])
-			+ 0.05 * sin(_welw_t * 23.0 + c["phase"] * 2.0))
+		var f := 0.85 + 0.1 * sin(_welw_t * 10.0 + c["phase"]) \
+			+ 0.05 * sin(_welw_t * 23.0 + c["phase"] * 2.0)
+		c["light"].light_energy = c["base"] * f
+		flicker_sum += f
+	if _env:
+		var avg_f := 1.0 if _candle_lights.is_empty() else flicker_sum / _candle_lights.size()
+		_env.ambient_light_energy = 0.45 + 0.09 * avg_f + 0.02 * sin(_welw_t * 1.7)
 	# бабочки: мягкий трепет с «проплывами», часть кружит
 	for b in _butterflies:
 		var glide := 0.45 + 0.55 * absf(sin(_welw_t * 0.7 + b["phase"] * 0.3))
@@ -1470,24 +1756,49 @@ func _update_welwitschia(delta: float) -> void:
 
 
 ## ================= ЗВУК =================
-## Шины: Master (всё) → Music (главная тема) и SFX (эффекты).
-## Тема: theme.wav (трек пользователя). Если файла нет — синтез-дрон.
-## Эффекты: cloth1-4.ogg (Kenney CC0), coins.ogg, creak.ogg.
+## Шины: Master (всё) → Music (тема + эмбиент) и SFX (эффекты).
+## Тема: theme.ogg (Vaanrile — Drowning Into Despair), loop-импорт.
+## Эмбиент: ambient.ogg (бесшовный дрон, tools/generate_ambient.py).
+## Эффекты: cloth1-4.ogg (Kenney CC0), coins.ogg, creak.ogg, gong (синтез).
 func _setup_audio() -> void:
 	_ensure_bus("Music")
 	_ensure_bus("SFX")
 
-	var theme_path := "res://assets/audio/theme.wav"
+	var theme_path := "res://assets/audio/theme.ogg"
+	var ambient_path := "res://assets/audio/ambient.ogg"
 	var a := AudioStreamPlayer.new()
 	a.bus = "Music"
 	if FileAccess.file_exists(theme_path):
-		a.stream = load(theme_path) # главная тема: Vaanrile — Drowning Into Despair
+		var theme_stream: AudioStream = load(theme_path)
+		if theme_stream is AudioStreamOggVorbis:
+			(theme_stream as AudioStreamOggVorbis).loop = true
+		a.stream = theme_stream
+		a.volume_db = -8.0
+	elif FileAccess.file_exists(ambient_path):
+		var amb_fallback: AudioStream = load(ambient_path)
+		if amb_fallback is AudioStreamOggVorbis:
+			(amb_fallback as AudioStreamOggVorbis).loop = true
+		a.stream = amb_fallback
+		a.volume_db = -10.0
 	else:
 		a.stream = _make_ambient_stream() # запасной синтез-дрон
-	a.volume_db = -8.0
+		a.volume_db = -8.0
 	add_child(a)
-	a.finished.connect(a.play) # повтор по окончании (луп)
+	a.finished.connect(a.play) # страховка, если loop не выставлен импортом
 	a.play()
+
+	# Отдельный тихий слой эмбиента поверх темы.
+	if FileAccess.file_exists(theme_path) and FileAccess.file_exists(ambient_path):
+		var amb := AudioStreamPlayer.new()
+		var amb_stream: AudioStream = load(ambient_path)
+		if amb_stream is AudioStreamOggVorbis:
+			(amb_stream as AudioStreamOggVorbis).loop = true
+		amb.stream = amb_stream
+		amb.bus = "Music"
+		amb.volume_db = -16.0
+		add_child(amb)
+		amb.finished.connect(amb.play)
+		amb.play()
 
 	for i in range(1, 5):
 		var cloth_path := "res://assets/audio/cloth%d.ogg" % i
@@ -1507,6 +1818,14 @@ func _setup_audio() -> void:
 			p.volume_db = pair[1]
 			add_child(p)
 			_sfx[pair[0]] = p
+
+	# Престиж-гонг: процедурный удар с негармоническими обертонами и затуханием.
+	var gong := AudioStreamPlayer.new()
+	gong.stream = _make_gong_stream()
+	gong.bus = "SFX"
+	gong.volume_db = -3.0
+	add_child(gong)
+	_sfx["gong"] = gong
 
 	_apply_saved_volumes()
 
@@ -1582,6 +1901,32 @@ func _make_ambient_stream() -> AudioStreamWAV:
 	return wav
 
 
+## Гонг входа в Зазеркалье: 1.8 с, негармонические партиалы + щелчок удара.
+func _make_gong_stream() -> AudioStreamWAV:
+	var rate := 22050
+	var seconds := 1.8
+	var n := int(rate * seconds)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in n:
+		var t := float(i) / rate
+		var env := exp(-t * 2.2)
+		var v := sin(TAU * 98.0 * t) * 0.6
+		v += sin(TAU * 196.0 * 1.012 * t) * 0.28
+		v += sin(TAU * 294.0 * 1.03 * t) * 0.16
+		v += sin(TAU * 440.0 * 0.5 * t) * 0.08
+		v += sin(TAU * 1200.0 * t) * exp(-t * 40.0) * 0.5
+		var s := int(clampf(v * env * 0.55, -1.0, 1.0) * 32000.0)
+		data.encode_s16(i * 2, s)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = false
+	wav.loop_mode = AudioStreamWAV.LOOP_DISABLED
+	wav.data = data
+	return wav
+
+
 func _play_sfx(key: String) -> void:
 	if key == "tap":
 		if not _tap_players.is_empty():
@@ -1603,5 +1948,6 @@ func _calm_materials(node: Node) -> void:
 					b.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 					b.roughness = 1.0
 					b.metallic = 0.0
+					b.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	for child in node.get_children():
 		_calm_materials(child)

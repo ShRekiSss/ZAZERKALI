@@ -37,6 +37,7 @@ func _ready() -> void:
 		wizard_rect.texture = wizard_tex
 	GameState.changed.connect(_update_ui)
 	GameState.story_line.connect(_show_story)
+	Loc.language_changed.connect(_update_ui)
 	for id in GameState.UPGRADES:
 		var button := Button.new()
 		button.pressed.connect(GameState.buy.bind(id))
@@ -96,26 +97,28 @@ func _bow(down := 0.12, up := 0.45, depth := 1.1) -> void:
 
 
 func _update_ui() -> void:
-	counter_label.text = "Благосклонность: %s" % _fmt(GameState.favor)
-	rate_label.text = "%s/сек · сила поклона +%d" % [_fmt(GameState.auto_rate()), GameState.tap_power()]
+	counter_label.text = Loc.tf("Благосклонность: %s", [_fmt(GameState.favor)])
+	rate_label.text = Loc.tf("%s/сек · сила поклона +%d", [_fmt(GameState.auto_rate()), GameState.tap_power()])
 	for id in _buttons:
 		var u: Dictionary = GameState.UPGRADES[id]
 		var lvl := int(GameState.levels.get(id, 0))
 		var bonus := ""
 		if int(u["tap"]) > 0:
-			bonus = "+%d к поклону" % int(u["tap"])
+			bonus = Loc.tf("+%d к поклону", [int(u["tap"])])
 		if float(u["auto"]) > 0.0:
-			bonus = "+%s/сек" % _fmt(float(u["auto"]))
-		var level_part := "" if lvl == 0 else "  ур.%d" % lvl
+			bonus = Loc.tf("+%s/сек", [_fmt(float(u["auto"]))])
+		if float(u.get("offline_hours", 0.0)) > 0.0:
+			bonus = Loc.tf("+%d ч оффлайна", [int(u["offline_hours"])])
+		var level_part := "" if lvl == 0 else Loc.tf("  ур.%d", [lvl])
 		var button: Button = _buttons[id]
-		button.text = "%s%s\n%s  ·  %s" % [u["name"], level_part, bonus, _fmt(GameState.cost_of(id))]
+		button.text = "%s%s\n%s  ·  %s" % [Loc.t(String(u["name"])), level_part, bonus, _fmt(GameState.cost_of(id))]
 		button.disabled = not GameState.can_buy(id)
 
 
 func _show_story(text: String) -> void:
 	if _story_tween and _story_tween.is_valid():
 		_story_tween.kill()
-	story_label.text = "«%s»" % text
+	story_label.text = "«%s»" % Loc.t(text)
 	story_label.visible = true
 	story_label.modulate.a = 0.0
 	_story_tween = create_tween()

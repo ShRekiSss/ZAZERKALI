@@ -1,4 +1,5 @@
-Главная тема игры:
-- "Vaanrile - 04 Drowning Into Despair" (theme.wav) — трек выбран автором проекта
-- Звуки cloth/coins/creak: Kenney (kenney.nl), лицензия CC0
-- Эмбиент-дрон (запасной вариант, если theme.wav отсутствует): синтезируется кодом
+Аудио в проекте:
+- "Vaanrile - 04 Drowning Into Despair" (theme.ogg, ранее theme.wav) — трек пользователя/автора проекта (Ogg Vorbis loop).
+- Звуки cloth1-4/coins/creak: Kenney (kenney.nl), лицензия CC0.
+- ambient.ogg — бесшовный эмбиент-дрон (синтезирован tools/generate_ambient.py, можно заменить CC0-сэмплом).
+- gong — престиж-гонг, синтезируется кодом в toon3d.gd.
