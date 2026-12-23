@@ -18,7 +18,7 @@ const EN := {
 	" · престиж ×%.1f": " · prestige ×%.1f",
 	"← свайп: открыть ЛАВКУ": "← swipe: open SHOP",
 	"ЛАВКА": "SHOP",
-	"товары Волшебника · свайп вправо — уйти": "Wizard's wares · swipe right to leave",
+	"товары Волшебника": "Wizard's wares",
 	"2D-режим": "2D mode",
 	"Настройки звука": "Sound settings",
 	"Настройки": "Settings",

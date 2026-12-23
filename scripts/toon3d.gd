@@ -84,7 +84,7 @@ var _story_label: Label
 var _buttons := {}
 var _prestige_button: Button
 ## Ссылки на подписи для переключения языка ru/en (этап 1).
-var _hint_label: Label
+var _shop_button: Button
 var _shop_title_label: Label
 var _shop_sub_label: Label
 var _gear_button: Button
@@ -94,14 +94,21 @@ var _lang_button: Button
 ## Лавка (магазин): выдвижная панель под свайп влево.
 var _shop_backdrop: ColorRect
 ## Свайп: драг запущен, старт, «один свайп = одно действие».
+var _mobile := false
 var _drag_active := false
 var _drag_start := Vector2.ZERO
+var _last_drag_pos := Vector2.ZERO
+var _swipe_dx := 0.0
 var _swipe_used := false
 ## Все интерактивные элементы UI: тап по ним не должен быть поклоном.
 var _tap_blockers: Array[Control] = []
 
 
 func _ready() -> void:
+	_mobile = OS.has_feature("mobile")
+	if _mobile:
+		# 3D рендерится в 0.65 от размера экрана — на телефоне даёт подобный FPS без мыла в UI.
+		get_viewport().scaling_3d_scale = 0.65
 	_setup_environment()
 	_setup_ground()
 	_setup_throne_area()
@@ -114,7 +121,9 @@ func _ready() -> void:
 	_chelik.position.x = 0.0
 	_chelik.position.z = 1.2
 	_setup_character_lights()
-	_setup_mirror()
+	# Зеркало отключено: SubViewport рендерит всю сцену второй раз каждый кадр,
+	# а в портретном кадре он вообще не виден.
+	#if _setup_mirror()
 	_setup_camera()
 	_setup_tap_burst()
 	_setup_blood()
@@ -175,19 +184,39 @@ func _process(delta: float) -> void:
 func _input(event: InputEvent) -> void:
 	# Свайпы: драг запущен тачем, «дожимается» горизонтальным движением.
 	# emulated_touch работает и на ПК (мышь → тач), так что свайп везде как на телефоне.
+	# Свайп считаем и по драгу, и по отпусканию: при низком FPS драг может теряться,
+	# но точка отпускания всё равно даёт направление жеста.
 	if event is InputEventScreenTouch:
-		_drag_active = event.pressed
 		if event.pressed:
+			_drag_active = true
 			_drag_start = event.position
+			_last_drag_pos = event.position
+			_swipe_dx = 0.0
 			_swipe_used = false
-	elif event is InputEventScreenDrag and _drag_active and not _swipe_used:
-		var dx: float = event.position.x - _drag_start.x
-		if dx < -120.0 and not _shop_backdrop.visible:
-			_swipe_used = true
-			_open_shop()
-		elif dx > 120.0 and _shop_backdrop.visible:
-			_swipe_used = true
-			_close_shop()
+		else:
+			if _drag_active and not _swipe_used:
+				_try_swipe(event.position.x - _drag_start.x)
+			_drag_active = false
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			_drag_active = true
+			_drag_start = event.position
+			_last_drag_pos = event.position
+			_swipe_dx = 0.0
+			_swipe_used = false
+		elif _drag_active and not _swipe_used:
+			_try_swipe(event.position.x - _drag_start.x)
+			_drag_active = false
+	elif _drag_active and not _swipe_used:
+		var pos_x := 0.0
+		if event is InputEventScreenDrag:
+			pos_x = event.position.x
+		elif event is InputEventMouseMotion and (event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+			pos_x = event.position.x
+		if pos_x != 0.0:
+			_swipe_dx += pos_x - _last_drag_pos.x
+			_last_drag_pos.x = pos_x
+			_try_swipe(_swipe_dx)
 	var tapped := false
 	var pos := Vector2.ZERO
 	if event is InputEventScreenTouch and event.pressed:
@@ -386,6 +415,7 @@ func _make_character(_color: Color) -> Node3D:
 		root.rotation.y = PI
 		add_child(root)
 		_fit_model(root, 1.62)
+		_calm_materials(root) # анизотропная фильтрация + mipmaps, без бликов
 		_chelik_base_scale = root.scale
 		_chelik_anim = _find_animation_player(root)
 		if _chelik_anim and _chelik_anim.get_animation_list().size() > 0:
@@ -543,6 +573,10 @@ func _setup_character_lights() -> void:
 	wizard_light.omni_attenuation = 1.2
 	wizard_light.position = Vector3(0.0, 2.1, -0.9)
 	add_child(wizard_light)
+
+	# На телефоне 2 точечных источника уже дорого — остальные только для ПК.
+	if _mobile:
+		return
 
 	# Контровой свет позади Волшебника: отделяет силуэт от стены.
 	var rim := OmniLight3D.new()
@@ -1145,21 +1179,24 @@ func _setup_ui() -> void:
 		_make_box_style(Color(0.055, 0.03, 0.1, 0.88), Color(0.72, 0.52, 0.28, 0.8), 18, 2))
 	layer.add_child(_story_label)
 
-	# --- Подсказка про лавку ---
-	_hint_label = Label.new()
-	_hint_label.text = Loc.t("← свайп: открыть ЛАВКУ")
-	_hint_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	_hint_label.position = Vector2(-200.0, -160.0)
-	_hint_label.size = Vector2(400.0, 32.0)
-	_hint_label.add_theme_font_size_override("font_size", 18)
-	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_style_label(_hint_label, Color(0.86, 0.76, 0.92), 17, 4)
-	_hint_label.add_theme_stylebox_override("normal",
-		_make_box_style(Color(0.06, 0.035, 0.1, 0.72), Color(0.55, 0.4, 0.62, 0.45), 16, 1))
-	layer.add_child(_hint_label)
+	# --- Кнопка ЛАВКИ (без надписи-подсказки про свайп) ---
+	_shop_button = Button.new()
+	_shop_button.name = "ShopButton"
+	_shop_button.text = Loc.t("ЛАВКА")
+	_shop_button.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_shop_button.offset_left = 180.0
+	_shop_button.offset_right = -180.0
+	_shop_button.offset_top = -76.0
+	_shop_button.offset_bottom = -18.0
+	_shop_button.add_theme_font_size_override("font_size", 24)
+	_style_button(_shop_button, true)
+	_shop_button.pressed.connect(_open_shop)
+	layer.add_child(_shop_button)
+	_tap_blockers.append(_shop_button)
 
 	# --- ЛАВКА (магазин): свайп влево открывает, вправо закрывает ---
 	_shop_backdrop = ColorRect.new()
+	_shop_backdrop.name = "ShopBackdrop"
 	_shop_backdrop.color = Color(0.04, 0.025, 0.075, 0.975)
 	_shop_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_shop_backdrop.visible = false
@@ -1184,7 +1221,7 @@ func _setup_ui() -> void:
 	_shop_backdrop.add_child(_shop_title_label)
 
 	_shop_sub_label = Label.new()
-	_shop_sub_label.text = Loc.t("товары Волшебника · свайп вправо — уйти")
+	_shop_sub_label.text = Loc.t("товары Волшебника")
 	_shop_sub_label.position = Vector2(0.0, 124.0)
 	_shop_sub_label.size = Vector2(720.0, 32.0)
 	_shop_sub_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1285,9 +1322,9 @@ func _setup_ui() -> void:
 
 
 func _refresh_texts() -> void:
-	_hint_label.text = Loc.t("← свайп: открыть ЛАВКУ")
+	_shop_button.text = Loc.t("ЛАВКА")
 	_shop_title_label.text = Loc.t("ЛАВКА")
-	_shop_sub_label.text = Loc.t("товары Волшебника · свайп вправо — уйти")
+	_shop_sub_label.text = Loc.t("товары Волшебника")
 	_gear_button.text = Loc.t("Настройки звука")
 	_settings_title.text = Loc.t("Настройки")
 	var rows := ["Общая громкость", "Музыка", "Эффекты"]
@@ -1360,23 +1397,22 @@ func _do_prestige() -> void:
 
 ## --- Лавка: открытие/закрытие -----------------------------------------
 
+func _try_swipe(dx: float) -> void:
+	if _swipe_used:
+		return
+	if dx < -95.0 and not _shop_backdrop.visible:
+		_swipe_used = true
+		_open_shop()
+	elif dx > 95.0 and _shop_backdrop.visible:
+		_swipe_used = true
+		_close_shop()
+
+
 func _open_shop() -> void:
 	if _shop_backdrop.visible:
 		return
 	_play_sfx("creak")
-	# «Нож из Alice»: блестящая полоса прорезает экран и за ней открывается лавка.
-	var blade := ColorRect.new()
-	blade.color = Color(0.93, 0.9, 0.96)
-	blade.size = Vector2(18.0, 1700.0)
-	blade.position = Vector2(-70.0, -200.0)
-	blade.rotation_degrees = 8.0
-	_ui_layer.add_child(blade)
-	var wipe := create_tween()
-	wipe.tween_property(blade, "position:x", 800.0, 0.28) \
-		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	wipe.tween_callback(func() -> void: _shop_backdrop.visible = true)
-	wipe.tween_property(blade, "modulate:a", 0.0, 0.22)
-	wipe.tween_callback(blade.queue_free)
+	_shop_backdrop.visible = true
 
 
 func _close_shop() -> void:
@@ -1403,7 +1439,7 @@ func _setup_welwitschia() -> void:
 	# Каменные плиты поверх пола (у каждой свой оттенок и поворот)
 	var slab_a := _toon_material(Color(0.21, 0.19, 0.26))
 	var slab_b := _toon_material(Color(0.17, 0.15, 0.22))
-	for i in 36:
+	for i in (12 if _mobile else 36):
 		var slab := BoxMesh.new()
 		slab.size = Vector3(1.3, 0.08, 0.95)
 		var a := randf() * TAU
@@ -1417,24 +1453,24 @@ func _setup_welwitschia() -> void:
 		Vector3(-6.5, 0, -7.0), Vector3(0.0, 0, -9.5), Vector3(6.5, 0, -7.5),
 		Vector3(-9.0, 0, -3.0), Vector3(9.5, 0, -3.5), Vector3(-3.4, 0, -10.0),
 	]
-	for pos in spots:
+	for pos in (spots.slice(0, 3) if _mobile else spots):
 		_make_tree(pos, randf_range(4.5, 6.5))
 
-	# Мышьяково-зелёное свечение из чащи
-	var green := OmniLight3D.new()
-	green.light_color = Color(0.45, 0.55, 0.3)
-	green.omni_range = 11.0
-	green.light_energy = 1.5
-	green.position = Vector3(-5.5, 2.6, -7.5)
-	add_child(green)
+	if not _mobile:
+		var green := OmniLight3D.new()
+		green.light_color = Color(0.45, 0.55, 0.3)
+		green.omni_range = 11.0
+		green.light_energy = 1.5
+		green.position = Vector3(-5.5, 2.6, -7.5)
+		add_child(green)
 
 	# Канделябры со свечами вдоль дорожки — глубже в зал,
 	# иначе в портретном кадре свеча упиралась в край экрана и выглядела гигантской.
-	_make_candelabra(Vector3(-2.55, 0.1, -1.1), true)
-	_make_candelabra(Vector3(2.55, 0.1, -1.7), true)
+	_make_candelabra(Vector3(-2.55, 0.1, -1.1), not _mobile)
+	_make_candelabra(Vector3(2.55, 0.1, -1.7), not _mobile)
 
 	# Бабочки
-	for i in 5:
+	for i in (2 if _mobile else 5):
 		_make_butterfly(Vector3(randf_range(-3.0, 3.0), randf_range(1.2, 2.4), randf_range(-3.0, 1.5)))
 
 	# Падающие лепестки и опавшие листья
